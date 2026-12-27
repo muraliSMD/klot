@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 const REPORT = path.resolve("python/data/last_digit_patterns.json");
+const STRUCTURE_REPORT = path.resolve("python/data/number_structure.json");
 const NO_STORE = { "Cache-Control": "no-store, max-age=0" };
 
 function run(script, timeoutMs = 180000) {
@@ -36,7 +37,10 @@ function run(script, timeoutMs = 180000) {
 function readReport() {
   if (!fs.existsSync(REPORT)) return null;
   const stat = fs.statSync(REPORT);
-  return { ...JSON.parse(fs.readFileSync(REPORT, "utf8")), scanned_at: stat.mtime.toISOString() };
+  const structure = fs.existsSync(STRUCTURE_REPORT)
+    ? JSON.parse(fs.readFileSync(STRUCTURE_REPORT, "utf8"))
+    : null;
+  return { ...JSON.parse(fs.readFileSync(REPORT, "utf8")), structure, scanned_at: stat.mtime.toISOString() };
 }
 
 // GET: latest last-digit pattern report
@@ -59,6 +63,7 @@ export async function POST() {
   }
   try {
     await run("python/last_digit_patterns.py");
+    await run("python/number_structure.py").catch((e) => console.warn("Structure scan warning:", e.message));
     const report = readReport();
     return NextResponse.json(
       { available: true, ...report, scan: { ok: true, ms: Date.now() - started, synced: sync } },

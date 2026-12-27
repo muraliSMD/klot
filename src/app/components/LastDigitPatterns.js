@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 const LABELS = {
-  adaptive_meta_ensemble: "Adaptive Context Meta-Ensemble",
+  adaptive_meta_ensemble: "Adaptive Context Meta-Ensemble (10-Expert)",
+  kernel_transition_echo: "Kernel Transition + Lag-7 Echo",
+  kernel_transition_gap: "Kernel Transition + Gap Recurrence",
   hybrid_context_knn: "Hybrid Context k-NN + Cooldown",
   hybrid_context_balanced: "Hybrid Context Balanced (k-NN + EWMA)",
   contextual_bayes: "Contextual Naïve Bayes (Multi-Lag + Weekday)",
@@ -125,11 +127,23 @@ export default function LastDigitPatterns() {
   }, [scan]);
 
   const pred = data?.prediction;
+  const partPred = pred?.part_prediction;
+  const strategy = data?.strategy;
+  const structure = data?.structure;
   const rows = data?.patterns || [];
   const shown = showAll ? rows : rows.slice(0, 10);
   const recentBacktest = data?.recent_backtest || [];
   const probs = pred?.probabilities || [];
   const maxProb = Math.max(1, ...probs);
+  const tier = pred?.confidence_tier || "MODERATE";
+  const tierStyle =
+    tier === "HIGH"
+      ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+      : tier === "LOW_SKIP"
+      ? "border-rose-400/50 bg-rose-500/15 text-rose-200"
+      : "border-amber-400/50 bg-amber-500/15 text-amber-200";
+  const tierLabel =
+    tier === "HIGH" ? "HIGH SIGNAL · PLAY" : tier === "LOW_SKIP" ? "LOW CONSENSUS · SKIP DAY" : "MODERATE · SMALL SHORTLIST";
 
   return (
     <section className="glass-card rounded-[2rem] p-6 sm:p-8" aria-labelledby="ldp-title">
@@ -167,6 +181,18 @@ export default function LastDigitPatterns() {
             <div className={`flex flex-col justify-between rounded-3xl border bg-gradient-to-br from-emerald-500/15 via-transparent to-purple-500/15 p-6 text-center transition-all duration-500 ${flash ? "scale-102 border-emerald-400/70 shadow-[0_0_40px_rgba(16,185,129,0.35)]" : "border-white/10"}`}>
               <div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Next draw · {pred.for_date}{pred.lottery ? ` · ${pred.lottery}` : ""}</p>
+                {pred.confidence_tier && (
+                  <div className="mt-2 flex items-center justify-center gap-2">
+                    <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black tracking-wider ${tierStyle}`}>
+                      {tierLabel}
+                    </span>
+                    {pred.expert_agreement != null && (
+                      <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] font-bold text-white/75">
+                        {pred.expert_agreement}/{pred.expert_total || 10} agree
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="my-3 font-outfit text-7xl font-black text-emerald-300 drop-shadow-[0_0_25px_rgba(16,185,129,0.35)]">{pred.top_digit}</div>
                 <div className="mb-2 flex justify-center gap-2">
                   {pred.top3.map((d, i) => (
@@ -179,6 +205,12 @@ export default function LastDigitPatterns() {
                 <p className="text-[11px] font-semibold text-muted-foreground">
                   Top 3 shortlist{pred.top5 ? ` · Backup: ${pred.top5.slice(3).join(", ")}` : ""}
                 </p>
+
+                {pred.recommended_action && (
+                  <div className={`mt-3 rounded-2xl border p-3 text-left text-[11px] font-semibold leading-snug ${tierStyle}`}>
+                    {pred.recommended_action}
+                  </div>
+                )}
 
                 {/* Active context signals */}
                 {pred.context_factors?.length > 0 && (
@@ -299,6 +331,229 @@ export default function LastDigitPatterns() {
             </div>
           </div>
 
+          {/* Part A / B / C Zone Probability Panel */}
+          {partPred?.parts && (
+            <div className="rounded-2xl border border-white/10 bg-gradient-to-r from-cyan-500/[0.06] via-black/30 to-emerald-500/[0.06] p-4 sm:p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-outfit text-sm font-bold text-white">Part A / B / C Last-Digit Zone Probability</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Splits digits 0–9 into Part A (0,1,2,3), Part B (4,5,6), and Part C (7,8,9) using ensemble mass + zone Markov + weekday history
+                  </p>
+                </div>
+                {partPred.backtest && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-emerald-300">
+                      Top-1 Part Hit: {partPred.backtest.top1_hit_pct}%
+                    </span>
+                    <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 text-cyan-200">
+                      Top-2 Parts Cover: {partPred.backtest.top2_hit_pct}%
+                    </span>
+                    <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-white/75">
+                      Last 12: {partPred.backtest.recent12_part_hits}/12 Top-1 · {partPred.backtest.recent12_top2_part_hits}/12 Top-2
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                {["A", "B", "C"].map((zone) => {
+                  const z = partPred.parts[zone];
+                  if (!z) return null;
+                  const isTop = partPred.top_part === zone;
+                  const isRunner = partPred.runner_up_part === zone;
+                  const barColor = isTop ? "bg-emerald-400" : isRunner ? "bg-cyan-400" : "bg-white/25";
+                  const cardCls = isTop
+                    ? "border-emerald-400/50 bg-emerald-500/10 shadow-[0_0_24px_rgba(16,185,129,0.12)]"
+                    : isRunner
+                    ? "border-cyan-400/35 bg-cyan-500/[0.07]"
+                    : "border-white/10 bg-black/30";
+                  return (
+                    <div key={zone} className={`rounded-2xl border p-4 transition-all ${cardCls}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`flex h-7 w-7 items-center justify-center rounded-lg font-outfit text-sm font-black ${isTop ? "bg-emerald-500/25 text-emerald-200" : isRunner ? "bg-cyan-500/20 text-cyan-200" : "bg-white/10 text-white/75"}`}>
+                            {zone}
+                          </span>
+                          <div>
+                            <p className="text-xs font-bold text-white">Part {zone}</p>
+                            <p className="font-mono text-[10px] text-white/60">Digits: {z.digits.join(", ")}</p>
+                          </div>
+                        </div>
+                        {isTop ? (
+                          <span className="rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-200">
+                            ★ TOP PART
+                          </span>
+                        ) : isRunner ? (
+                          <span className="rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                            2nd Best
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-white/40">3rd</span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex items-baseline justify-between">
+                        <span className={`font-outfit text-3xl font-black ${isTop ? "text-emerald-300" : isRunner ? "text-cyan-200" : "text-white/80"}`}>
+                          {z.prob_pct}%
+                        </span>
+                        <span className={`font-mono text-[11px] font-bold ${z.lift_pct >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                          {z.lift_pct >= 0 ? `+${z.lift_pct}%` : `${z.lift_pct}%`} vs {z.baseline_pct}% base
+                        </span>
+                      </div>
+
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                        <div className={`h-full rounded-full transition-all duration-500 ${barColor}`} style={{ width: `${Math.min(100, Math.max(4, z.prob_pct))}%` }} />
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between text-[11px] text-white/70">
+                        <span>
+                          Best digit: <strong className="font-mono text-white">{z.top_digit}</strong>{" "}
+                          <span className="text-white/45">({z.top_digit_prob}%)</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-white/55" title="Historical hit rate when this part was ranked #1">
+                          Hist: {z.hit_when_predicted_pct}%
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Low-Risk Daily Strategy & Selective Play Stats */}
+          {strategy && (
+            <div className="rounded-2xl border border-white/10 bg-gradient-to-r from-emerald-500/[0.07] via-black/25 to-purple-500/[0.07] p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-outfit text-sm font-bold text-white">Low-Risk Selective Play & Loss-Control Guide</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Walk-forward hit rates across {strategy.all_draws} draws — filtering out low-consensus days raises hit rate and cuts losing streaks
+                  </p>
+                </div>
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                  High-Consensus Days ({strategy.high_conf_share_pct}%): {strategy.high_conf_top1_pct}% Top-1 · {strategy.high_conf_top4_pct}% Top-4
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Top-1 (All)</p>
+                  <p className="mt-0.5 font-outfit text-xl font-black text-white">{strategy.all_top1_pct}%</p>
+                  <p className="text-[10px] text-white/45">random 10%</p>
+                </div>
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-300">Top-1 (High Sig)</p>
+                  <p className="mt-0.5 font-outfit text-xl font-black text-emerald-300">{strategy.high_conf_top1_pct}%</p>
+                  <p className="text-[10px] text-emerald-200/70">{strategy.high_conf_draws} draws ≥7/10</p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Top-3 Hit Rate</p>
+                  <p className="mt-0.5 font-outfit text-xl font-black text-purple-200">{strategy.high_conf_top3_pct}%</p>
+                  <p className="text-[10px] text-white/45">all: {strategy.all_top3_pct}%</p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Top-4 Hit Rate</p>
+                  <p className="mt-0.5 font-outfit text-xl font-black text-cyan-200">{strategy.high_conf_top4_pct}%</p>
+                  <p className="text-[10px] text-white/45">all: {strategy.all_top4_pct}%</p>
+                </div>
+                <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-rose-300">Skipped Days</p>
+                  <p className="mt-0.5 font-outfit text-xl font-black text-rose-200">{strategy.skipped_low_top1_pct}%</p>
+                  <p className="text-[10px] text-rose-200/70">{strategy.skipped_low_draws} low-edge draws</p>
+                </div>
+              </div>
+              <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+                <strong className="text-white/85">Risk control:</strong> No lottery model can guarantee daily profit. To limit losses, set a strict small daily cap, only play on <span className="text-emerald-300 font-semibold">High Signal</span> days (skip <span className="text-rose-300 font-semibold">Low Consensus</span> days), and never double stakes to chase a miss.
+              </p>
+            </div>
+          )}
+
+          {/* 6-Digit Number Generation & Position Structure Analysis */}
+          {structure?.positions && (
+            <div className="rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-outfit text-sm font-bold text-white">6-Digit Number Structure &amp; Generation Audit</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {structure.generation_mechanism?.type || "Per-position wheel bias & independence analysis"} · {structure.tickets} 6-digit winners analysed
+                  </p>
+                </div>
+                <span className="rounded-full border border-purple-500/35 bg-purple-500/15 px-2.5 py-0.5 text-[11px] font-bold text-purple-200">
+                  {structure.any_positions_linked ? "⚠ Cross-position link detected" : "✓ All 6 wheels independent"}
+                </span>
+              </div>
+
+              {structure.generation_mechanism?.summary && (
+                <p className="mb-4 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-[11px] leading-relaxed text-white/75">
+                  {structure.generation_mechanism.summary}
+                </p>
+              )}
+
+              {/* 6-Position Grid */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                {structure.positions.map((pos) => (
+                  <div
+                    key={pos.position}
+                    className={`rounded-xl border p-3 text-center ${
+                      pos.position === 6
+                        ? "border-emerald-500/40 bg-emerald-500/10"
+                        : pos.biased
+                        ? "border-amber-500/30 bg-amber-500/[0.07]"
+                        : "border-white/10 bg-white/[0.03]"
+                    }`}
+                  >
+                    <p className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">
+                      Pos {pos.position}{pos.position === 6 ? " (Last)" : ""}
+                    </p>
+                    <p className={`mt-1 font-mono text-2xl font-black ${pos.position === 6 ? "text-emerald-300" : "text-white"}`}>
+                      {pos.top3_next?.[0] ?? pos.most_common}
+                    </p>
+                    {pos.top3_next && (
+                      <p className="font-mono text-[10px] text-white/60">Top 3: [{pos.top3_next.join(", ")}]</p>
+                    )}
+                    <p className={`mt-1.5 text-[10px] font-bold ${pos.biased ? "text-amber-300" : "text-white/40"}`}>
+                      χ² {pos.chi_square} · {pos.biased ? "Skewed" : "Uniform"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Generator Formula Audit & Last-Digit Persistence */}
+              <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                {structure.generation_mechanism?.audit?.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                    <p className="mb-2 text-[10px] font-black uppercase tracking-wider text-purple-300">Deterministic / PRNG Formula Tests</p>
+                    <div className="space-y-1.5">
+                      {structure.generation_mechanism.audit.map((a, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate text-white/75">{a.test}</span>
+                          <span className="shrink-0 font-mono text-white/60">
+                            {a.match_pct}% <span className="text-white/35">(rand {a.expected_random_pct}%)</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {structure.last_digit_over_time?.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                    <p className="mb-2 text-[10px] font-black uppercase tracking-wider text-emerald-300">Last-Digit Skew Persistence Over Time</p>
+                    <div className="space-y-1.5">
+                      {structure.last_digit_over_time.map((period, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono text-white/65">{period.from} → {period.to}</span>
+                          <span className="font-mono font-bold text-emerald-300">Top 3: [{period.top3.join(", ")}]</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Walk-forward recent draw verification */}
           {recentBacktest.length > 0 && (
             <div className="rounded-2xl border border-white/10 bg-black/25 p-4 sm:p-5">
@@ -352,6 +607,16 @@ export default function LastDigitPatterns() {
                         </span>
                       </div>
                     </div>
+                    {item.predicted_part && item.actual_part && (
+                      <div className="mt-1.5 flex items-center justify-between border-t border-white/5 pt-1.5 text-[10px]">
+                        <span className="text-white/55">
+                          Part <strong className="text-white/85">{item.predicted_part}</strong> → <strong className={item.hit_part ? "text-emerald-300" : "text-white/70"}>{item.actual_part}</strong>
+                        </span>
+                        <span className={item.hit_part ? "font-bold text-emerald-300" : "text-white/35"}>
+                          {item.hit_part ? "✓ Zone" : "—"}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

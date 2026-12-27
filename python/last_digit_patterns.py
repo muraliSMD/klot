@@ -184,6 +184,137 @@ def build_patterns():
     reg('hybrid_context_knn', 'context_hybrid', hybrid_context_knn)
     reg('hybrid_context_balanced', 'context_hybrid', lambda h, t: hybrid_context_knn(h, t, pen=0.52, cond_w=0.28))
 
+    def kernel_transition_echo(h, t, hl_base=32.0, hl_cond=68.0, pen1=0.42, cw=0.41, pwr=2.0, b2=1.04, b7=1.22):
+        m = len(h)
+        c_base = ewma_counter(h, hl_base)
+        tb = sum(c_base.values()) or 1.0
+        p_base = {d: c_base[d] / tb for d in range(10)}
+        a1 = h[-1]
+        a2 = h[-2] if m >= 2 else a1
+        a3 = h[-3] if m >= 3 else a1
+        a7 = h[-7] if m >= 7 else a1
+        s6_a1 = sum(int(c) for c in a1['ticket']) % 10
+        s3_a1 = (a1['d4'] + a1['d5'] + a1['last']) % 10
+        diff56_a1 = (a1['last'] - a1['d5']) % 10
+        wd = t['date'].weekday()
+        dom = t['date'].day
+        cond = Counter()
+        for idx in range(7, m):
+            age = m - 1 - idx
+            w = 0.5 ** (age / hl_cond)
+            p1, p2, p3, p7 = h[idx - 1], h[idx - 2], h[idx - 3], h[idx - 7]
+            sim = 0.0
+            if p1['last'] == a1['last']:
+                sim += 2.1
+                if p2['last'] == a2['last']:
+                    sim += 2.5
+                if p1['d5'] == a1['d5']:
+                    sim += 1.8
+            if p2['last'] == a2['last']:
+                sim += 1.4
+            if p3['last'] == a3['last']:
+                sim += 0.9
+            if p7['last'] == a7['last']:
+                sim += 1.6
+            if p1['d5'] == a1['d5']:
+                sim += 1.8
+            if p1['d4'] == a1['d4']:
+                sim += 1.0
+            if (p1['d4'] + p1['d5'] + p1['last']) % 10 == s3_a1:
+                sim += 1.5
+            if sum(int(c) for c in p1['ticket']) % 10 == s6_a1:
+                sim += 1.0
+            if (p1['last'] - p1['d5']) % 10 == diff56_a1:
+                sim += 1.1
+            if h[idx]['date'].weekday() == wd:
+                sim += 1.5
+            if h[idx]['date'].day % 2 == dom % 2:
+                sim += 0.4
+            if sim >= 2.2:
+                cond[h[idx]['last']] += (sim ** pwr) * w
+        tc = sum(cond.values()) or 1.0
+        p_cond = {d: cond[d] / tc for d in range(10)}
+        scores = {}
+        for d in range(10):
+            sc = (1.0 - cw) * p_base[d] + cw * p_cond[d]
+            if d == a1['last']:
+                sc *= pen1
+            else:
+                if d == a2['last']:
+                    sc *= b2
+                if d == a7['last']:
+                    sc *= b7
+            scores[d] = sc
+        return ranked(scores)
+
+    def kernel_transition_gap(h, t, hl_base=32.0, hl_cond=70.0, pen1=0.38, cw=0.27, pwr=2.2, g24=1.14, g7=1.16):
+        m = len(h)
+        c_base = ewma_counter(h, hl_base)
+        tb = sum(c_base.values()) or 1.0
+        p_base = {d: c_base[d] / tb for d in range(10)}
+        a1 = h[-1]
+        a2 = h[-2] if m >= 2 else a1
+        a3 = h[-3] if m >= 3 else a1
+        a7 = h[-7] if m >= 7 else a1
+        s6_a1 = sum(int(c) for c in a1['ticket']) % 10
+        s3_a1 = (a1['d4'] + a1['d5'] + a1['last']) % 10
+        diff56_a1 = (a1['last'] - a1['d5']) % 10
+        wd = t['date'].weekday()
+        dom = t['date'].day
+        cond = Counter()
+        for idx in range(7, m):
+            age = m - 1 - idx
+            w = 0.5 ** (age / hl_cond)
+            p1, p2, p3, p7 = h[idx - 1], h[idx - 2], h[idx - 3], h[idx - 7]
+            sim = 0.0
+            if p1['last'] == a1['last']:
+                sim += 2.0
+                if p2['last'] == a2['last']:
+                    sim += 2.5
+                if p1['d5'] == a1['d5']:
+                    sim += 2.0
+            if p2['last'] == a2['last']:
+                sim += 1.4
+            if p3['last'] == a3['last']:
+                sim += 0.9
+            if p7['last'] == a7['last']:
+                sim += 1.6
+            if p1['d5'] == a1['d5']:
+                sim += 1.8
+            if p1['d4'] == a1['d4']:
+                sim += 1.1
+            if (p1['d4'] + p1['d5'] + p1['last']) % 10 == s3_a1:
+                sim += 1.5
+            if sum(int(c) for c in p1['ticket']) % 10 == s6_a1:
+                sim += 1.2
+            if (p1['last'] - p1['d5']) % 10 == diff56_a1:
+                sim += 1.3
+            if h[idx]['date'].weekday() == wd:
+                sim += 1.5
+            if h[idx]['date'].day % 2 == dom % 2:
+                sim += 0.5
+            if sim >= 2.2:
+                cond[h[idx]['last']] += (sim ** pwr) * w
+        tc = sum(cond.values()) or 1.0
+        p_cond = {d: cond[d] / tc for d in range(10)}
+        gap = {d: m + 1 for d in range(10)}
+        for idx, x in enumerate(h):
+            gap[x['last']] = m - idx
+        scores = {}
+        for d in range(10):
+            sc = (1.0 - cw) * p_base[d] + cw * p_cond[d]
+            if gap[d] == 1:
+                sc *= pen1
+            elif 2 <= gap[d] <= 4:
+                sc *= g24
+            elif gap[d] == 7:
+                sc *= g7
+            scores[d] = sc
+        return ranked(scores)
+
+    reg('kernel_transition_echo', 'context_hybrid', kernel_transition_echo)
+    reg('kernel_transition_gap', 'context_hybrid', kernel_transition_gap)
+
     def contextual_bayes(h, t):
         c_ewma = ewma_counter(h, 35.0)
         tot_ewma = sum(c_ewma.values()) or 1.0
@@ -443,16 +574,18 @@ def build_patterns():
         tag = 'all' if w is None else w
         reg(f'hot_last_{tag}', 'frequency', (lambda w: lambda h, t: ranked(Counter(x['last'] for x in (h if w is None else h[-w:]))))(w))
 
-    # 9. Adaptive Context Meta-Ensemble (combines diverse non-static families with immediate-repeat cooldown)
+    # 9. Adaptive Context Meta-Ensemble (combines 10 diverse non-static context families with repeat cooldown)
     core_experts = [
-        ('hybrid_context_knn', 3.0),
-        ('sequence_knn', 1.8),
-        ('last3_modular_flow', 1.5),
-        ('penultimate_digit_flow', 1.3),
-        ('same_lottery_context', 1.3),
-        ('lag_echo_cooldown', 1.3),
-        ('markov_smoothed', 1.3),
-        ('contextual_bayes', 1.1),
+        ('kernel_transition_echo', 4.5),
+        ('kernel_transition_gap', 1.5),
+        ('hybrid_context_knn', 1.8),
+        ('last3_modular_flow', 2.0),
+        ('contextual_bayes', 1.4),
+        ('sequence_knn', 1.0),
+        ('lag_echo_cooldown', 0.8),
+        ('penultimate_digit_flow', 0.7),
+        ('same_lottery_context', 0.7),
+        ('markov_smoothed', 0.6),
     ]
 
     def adaptive_meta_ensemble(h, t):
@@ -603,60 +736,187 @@ def run():
         -r['top3_pct'],
     ))
 
-    # ---- Context-adaptive voter for walk-forward & next draw
-    # Uses our diverse context-responsive expert patterns with immediate-repeat cooldown
-    # so predictions dynamically adapt to every draw's transitions and never stay frozen.
+    # ---- Context-adaptive 10-expert voter for walk-forward & next draw
+    # Combines Kernel Transition + Lag-7 Echo, Gap Recurrence, Hybrid Context k-NN,
+    # Last-3 Modular Flow, Contextual Bayes, and Sequence/Markov experts with repeat cooldown.
     ENSEMBLE_EXPERTS = [
-        ('hybrid_context_knn', 3.0),
-        ('sequence_knn', 1.8),
-        ('last3_modular_flow', 1.5),
-        ('penultimate_digit_flow', 1.3),
-        ('same_lottery_context', 1.3),
-        ('lag_echo_cooldown', 1.3),
-        ('markov_smoothed', 1.3),
-        ('contextual_bayes', 1.1),
+        ('kernel_transition_echo', 4.5),
+        ('kernel_transition_gap', 1.5),
+        ('hybrid_context_knn', 1.8),
+        ('last3_modular_flow', 2.0),
+        ('contextual_bayes', 1.4),
+        ('sequence_knn', 1.0),
+        ('lag_echo_cooldown', 0.8),
+        ('penultimate_digit_flow', 0.7),
+        ('same_lottery_context', 0.7),
+        ('markov_smoothed', 0.6),
     ]
     selected_patterns = [name for name, _ in ENSEMBLE_EXPERTS]
-    row_by_name = {r['pattern']: r for r in rows}
 
     def score_draw_ensemble(h_slice, target_info, idx_for_cache=None):
         scores = Counter()
+        top1_votes = Counter()
         for pat_name, base_w in ENSEMBLE_EXPERTS:
-            r_info = row_by_name.get(pat_name)
-            perf_mult = (0.7 + (r_info['top1_validation_pct'] if r_info else 12.0) / 25.0)
-            w = base_w * perf_mult
             rk = per_draw_ranks[pat_name][idx_for_cache] if idx_for_cache is not None else patterns[pat_name](h_slice, target_info)
+            top1_votes[rk[0]] += 1
             for pos, d in enumerate(rk[:5]):
-                scores[d] += w * (1.0 / (pos + 1.0))
+                scores[d] += base_w * (1.0 / (pos + 1.0))
         if h_slice:
             scores[h_slice[-1]['last']] *= 0.52
         tot = sum(scores.values()) or 1.0
         probs = {d: round(100.0 * scores[d] / tot, 1) for d in range(10)}
-        return ranked(scores), probs
+        rk_final = ranked(scores)
+        agree = top1_votes[rk_final[0]]
+        top1_prob = probs[rk_final[0]]
+        if agree >= 7:
+            tier = "HIGH"
+        elif agree >= 4:
+            tier = "MODERATE"
+        else:
+            tier = "LOW_SKIP"
+        return rk_final, probs, agree, tier
 
-    # Build recent 12-draw walk-forward verification log
+    # ---- Part A (0,1,2,3), Part B (4,5,6), Part C (7,8,9) Zone Predictor
+    PARTS = {'A': [0, 1, 2, 3], 'B': [4, 5, 6], 'C': [7, 8, 9]}
+    PART_BASE = {'A': 40.0, 'B': 30.0, 'C': 30.0}
+
+    def part_of(d):
+        return 'A' if d <= 3 else ('B' if d <= 6 else 'C')
+
+    def score_parts(h_slice, target_info, d_probs):
+        # 1. Ensemble digit probability mass per part
+        z_ens = {z: sum(d_probs[d] for d in ds) / 100.0 for z, ds in PARTS.items()}
+        # 2. Zone EWMA recency (hl=30)
+        z_ewma = Counter()
+        for age, x in enumerate(reversed(h_slice)):
+            z_ewma[part_of(x['last'])] += 0.5 ** (age / 30.0)
+        tot_e = sum(z_ewma.values()) or 1.0
+        p_ewma = {z: z_ewma[z] / tot_e for z in PARTS}
+        # 3. Zone Markov-1 transition
+        prev_z = part_of(h_slice[-1]['last'])
+        z_m1 = Counter(part_of(b['last']) for a, b in zip(h_slice, h_slice[1:]) if part_of(a['last']) == prev_z)
+        tot_m1 = sum(z_m1.values()) or 1.0
+        p_m1 = {z: (z_m1[z] + 1.0) / (tot_m1 + 3.0) for z in PARTS}
+        # 4. Same-weekday zone affinity
+        wd = target_info['date'].weekday()
+        z_wd = Counter(part_of(x['last']) for x in h_slice if x['date'].weekday() == wd)
+        tot_wd = sum(z_wd.values()) or 1.0
+        p_wd = {z: (z_wd[z] + 1.0) / (tot_wd + 3.0) for z in PARTS}
+
+        raw = {z: 0.45 * z_ens[z] + 0.25 * p_ewma[z] + 0.15 * p_m1[z] + 0.15 * p_wd[z] for z in PARTS}
+        tot_r = sum(raw.values()) or 1.0
+        pcts = {z: round(100.0 * raw[z] / tot_r, 1) for z in PARTS}
+        z_rank = sorted(('A', 'B', 'C'), key=lambda z: -raw[z])
+        return z_rank, pcts
+
+    # Walk-forward evaluation of the ensemble across all tested draws + selective confidence gating + Part A/B/C
+    ens_all = []
     recent_backtest = []
+    part_pred_total = Counter()
+    part_pred_hits = Counter()
     rec_start = max(WARMUP, n - 12)
-    for i in range(rec_start, n):
+    for i in test_idx:
         t_i = {'date': draws[i]['date'], 'name': draws[i]['name'], 'code': draws[i]['code']}
-        rk_i, _ = score_draw_ensemble(draws[:i], t_i, idx_for_cache=i)
+        rk_i, probs_i, agree_i, tier_i = score_draw_ensemble(draws[:i], t_i, idx_for_cache=i)
+        z_rk_i, z_pct_i = score_parts(draws[:i], t_i, probs_i)
         act_i = draws[i]['last']
-        recent_backtest.append({
+        act_part = part_of(act_i)
+        pred_part = z_rk_i[0]
+        part_pred_total[pred_part] += 1
+        if pred_part == act_part:
+            part_pred_hits[pred_part] += 1
+        rec_item = {
             "date": draws[i]['date'].isoformat(),
             "lottery": draws[i]['name'],
             "ticket": draws[i]['ticket'],
             "actual": act_i,
+            "actual_part": act_part,
             "predicted": rk_i[0],
+            "predicted_part": pred_part,
+            "top2_parts": z_rk_i[:2],
             "top3": rk_i[:3],
+            "top4": rk_i[:4],
+            "agree": agree_i,
+            "confidence": tier_i,
             "hit_top1": rk_i[0] == act_i,
             "hit_top3": act_i in rk_i[:3],
-        })
+            "hit_top4": act_i in rk_i[:4],
+            "hit_top5": act_i in rk_i[:5],
+            "hit_part": pred_part == act_part,
+            "hit_top2_parts": act_part in z_rk_i[:2],
+        }
+        ens_all.append(rec_item)
+        if i >= rec_start:
+            recent_backtest.append(rec_item)
+
+    nt = len(ens_all) or 1
+    high_sub = [x for x in ens_all if x['confidence'] == 'HIGH']
+    mod_plus = [x for x in ens_all if x['confidence'] in ('HIGH', 'MODERATE')]
+    skip_sub = [x for x in ens_all if x['confidence'] == 'LOW_SKIP']
+
+    def rate(arr, key):
+        return round(100.0 * sum(1 for x in arr if x[key]) / len(arr), 2) if arr else 0.0
+
+    strategy_stats = {
+        "all_draws": len(ens_all),
+        "all_top1_pct": rate(ens_all, "hit_top1"),
+        "all_top3_pct": rate(ens_all, "hit_top3"),
+        "all_top4_pct": rate(ens_all, "hit_top4"),
+        "all_top5_pct": rate(ens_all, "hit_top5"),
+        "high_conf_draws": len(high_sub),
+        "high_conf_share_pct": round(100.0 * len(high_sub) / nt, 1),
+        "high_conf_top1_pct": rate(high_sub, "hit_top1"),
+        "high_conf_top3_pct": rate(high_sub, "hit_top3"),
+        "high_conf_top4_pct": rate(high_sub, "hit_top4"),
+        "playable_draws": len(mod_plus),
+        "skipped_low_draws": len(skip_sub),
+        "skipped_low_top1_pct": rate(skip_sub, "hit_top1"),
+    }
 
     # ---- Next-draw prediction
     next_date = draws[-1]['date'] + timedelta(days=1)
     next_name = WEEKDAY_LOTTERY.get(next_date.weekday()) or next((x['name'] for x in reversed(draws) if x['date'].weekday() == next_date.weekday()), '')
     target = {'date': next_date, 'name': next_name, 'code': (draws[-1]['code'] + 1) if draws[-1]['code'] else None}
-    ranking, probs = score_draw_ensemble(draws, target, idx_for_cache=None)
+    ranking, probs, next_agree, next_tier = score_draw_ensemble(draws, target, idx_for_cache=None)
+    next_part_rank, next_part_pcts = score_parts(draws, target, probs)
+
+    part_details = {}
+    for z in ('A', 'B', 'C'):
+        ds = PARTS[z]
+        best_d = max(ds, key=lambda d: (probs[d], -ranking.index(d)))
+        t_z = part_pred_total[z]
+        h_z = part_pred_hits[z]
+        part_details[z] = {
+            "digits": ds,
+            "prob_pct": next_part_pcts[z],
+            "baseline_pct": PART_BASE[z],
+            "lift_pct": round(next_part_pcts[z] - PART_BASE[z], 1),
+            "top_digit": best_d,
+            "top_digit_prob": probs[best_d],
+            "predicted_times": t_z,
+            "hit_when_predicted_pct": round(100.0 * h_z / t_z, 1) if t_z else 0.0,
+        }
+
+    part_prediction = {
+        "top_part": next_part_rank[0],
+        "runner_up_part": next_part_rank[1],
+        "top2_parts": next_part_rank[:2],
+        "parts": part_details,
+        "backtest": {
+            "tested": len(ens_all),
+            "top1_hit_pct": rate(ens_all, "hit_part"),
+            "top2_hit_pct": rate(ens_all, "hit_top2_parts"),
+            "recent12_part_hits": sum(1 for x in recent_backtest if x["hit_part"]),
+            "recent12_top2_part_hits": sum(1 for x in recent_backtest if x["hit_top2_parts"]),
+        },
+    }
+
+    if next_tier == "HIGH":
+        action_text = f"Strong consensus ({next_agree}/10 experts on {ranking[0]} · Part {next_part_rank[0]}). Best window for a small fixed stake on Top-1 ({ranking[0]}) or Part {next_part_rank[0]} ({', '.join(map(str, PARTS[next_part_rank[0]]))})."
+    elif next_tier == "MODERATE":
+        action_text = f"Moderate consensus ({next_agree}/10 experts · Part {next_part_rank[0]} leads at {next_part_pcts[next_part_rank[0]]}%). Prefer a small shortlist inside Part {next_part_rank[0]} or Top-3 ({', '.join(map(str, ranking[:3]))})."
+    else:
+        action_text = f"Low consensus ({next_agree}/10 experts split). Recommended to SKIP today to protect your bankroll and avoid unnecessary loss."
 
     valid_names = [r['pattern'] for r in rows if r['validated'] or r['validated_top3']]
     lasts = [x['last'] for x in draws]
@@ -679,20 +939,27 @@ def run():
             "repeat_rate_expected_pct": 10.0,
         },
         "validated_patterns": valid_names,
+        "strategy": strategy_stats,
         "prediction": {
             "for_date": next_date.isoformat(),
             "lottery": next_name,
             "top_digit": ranking[0],
             "runner_up": ranking[1],
             "top3": ranking[:3],
+            "top4": ranking[:4],
             "top5": ranking[:5],
             "ranking": ranking,
             "probabilities": [probs[d] for d in range(10)],
+            "part_prediction": part_prediction,
+            "expert_agreement": next_agree,
+            "expert_total": len(ENSEMBLE_EXPERTS),
+            "confidence_tier": next_tier,
+            "recommended_action": action_text,
             "based_on": selected_patterns,
             "context_factors": explain_context(draws, target, ranking[0]),
             "has_proven_edge": bool(valid_names),
-            "expected_top1_pct": 10.0 if not valid_names else max(r['top1_validation_pct'] for r in rows if r['pattern'] in valid_names),
-            "expected_top3_pct": 30.0 if not valid_names else max(r['top3_pct'] for r in rows if r['pattern'] in valid_names),
+            "expected_top1_pct": strategy_stats["high_conf_top1_pct"] if next_tier == "HIGH" else strategy_stats["all_top1_pct"],
+            "expected_top3_pct": strategy_stats["high_conf_top3_pct"] if next_tier == "HIGH" else strategy_stats["all_top3_pct"],
             "recent12_top1_hits": rec_h1,
             "recent12_top3_hits": rec_h3,
             "recent12_total": len(recent_backtest),
